@@ -150,6 +150,8 @@ lobby ──start──▶ choosing ──word picked / 15s──▶ drawing ─
 - Horizontal scaling with Redis pub/sub
 - AI drawing assistant / AI guesser bot
 
+<sub>Play online: [scribble-t6gz.onrender.com](https://scribble-t6gz.onrender.com/) (the first load can take a minute while the free server wakes up)</sub>
+
 ## 📄 License
 
 [MIT](LICENSE) © Midhun Das L
