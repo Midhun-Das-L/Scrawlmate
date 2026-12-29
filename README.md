@@ -1,6 +1,6 @@
 <div align="center">
 
-# ✏️ Scribble
+# ✏️ Scrawlmate
 
 **A real-time multiplayer draw-and-guess game with a live room lobby, synced canvas, hints, scoring and a polished, responsive UI.**
 
@@ -13,7 +13,7 @@ Built with **Node.js** and a **from-scratch WebSocket (RFC 6455) server**. Zero 
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Midhun-Das-L/scribble)
 
-<img src="docs/screenshots/drawing.png" alt="Drawing in a Scribble room" width="820" />
+<img src="docs/screenshots/drawing.png" alt="Drawing in a Scrawlmate room" width="820" />
 
 </div>
 
@@ -81,8 +81,8 @@ Click **Deploy to Render** at the top of this page. `render.yaml` sets up a free
 ### Docker
 
 ```bash
-docker build -t scribble .
-docker run -p 3000:3000 scribble
+docker build -t scrawlmate .
+docker run -p 3000:3000 scrawlmate
 ```
 
 ## ⌨️ Shortcuts (while drawing)
