@@ -65,7 +65,11 @@ function createServer(options = {}) {
     });
   });
 
-  attachWebSocketServer(server, { path: '/ws', onConnection: (ws) => manager.connect(ws) });
+  attachWebSocketServer(server, {
+    path: '/ws',
+    onConnection: (ws) => manager.connect(ws),
+    allowedOrigins: (process.env.ALLOWED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean),
+  });
   server.on('close', () => manager.stop());
   return { server, manager };
 }
