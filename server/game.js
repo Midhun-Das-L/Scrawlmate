@@ -6,6 +6,11 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CHOOSE_TIME = 15;
 const TURN_END_TIME = 6;
 const MAX_HISTORY = 20000;
+const MAX_HISTORY_POINTS = 150000;
+// The client sends ~25 draw ops/s. The large burst lets a drawer catch up after a network stall.
+const DRAW_RATE = 50;
+const DRAW_BURST = 500;
+const RECONNECT_GRACE_MS = 30000;
 
 const DEFAULT_SETTINGS = Object.freeze({
   maxPlayers: 8,
@@ -39,7 +44,7 @@ function sanitizeSettings(input = {}, prev = DEFAULT_SETTINGS) {
       new Set(
         raw
           .map((w) => String(w).trim().toLowerCase().replace(/\s+/g, ' '))
-          .filter((w) => w.length >= 2 && w.length <= 30)
+          .filter((w) => w.length >= 2 && w.length <= 30 && normalizeGuess(w))
       )
     ).slice(0, 200);
   }
@@ -57,10 +62,12 @@ function normalizeGuess(str) {
   return String(str || '')
     .toLowerCase()
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .replace(/[^a-z0-9 ]/g, '')
+    // Accents and optional Arabic vowel marks. Other marks (e.g. Hindi vowel signs) change the word, so keep them.
+    .replace(/[\u0300-\u036f\u0640\u064b-\u065f\u0670]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N} ]/gu, '')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .normalize('NFC');
 }
 
 function levenshtein(a, b) {
@@ -120,6 +127,11 @@ class Player {
   constructor(id, ws) {
     this.id = id;
     this.ws = ws;
+    this.token = crypto.randomBytes(16).toString('hex'); // secret: lets this player resume after a disconnect
+    this.connected = true;
+    this.disconnectedAt = 0;
+    this.drawTokens = DRAW_BURST;
+    this.drawRefillAt = Date.now();
     this.name = 'Player';
     this.avatar = sanitizeAvatar();
     this.room = null;
@@ -138,7 +150,16 @@ class Player {
       avatar: this.avatar,
       score: this.score,
       guessed: this.guessed,
+      connected: this.connected,
     };
+  }
+  /** Token bucket for draw operations. */
+  takeDrawToken(now = Date.now()) {
+    this.drawTokens = Math.min(DRAW_BURST, this.drawTokens + ((now - this.drawRefillAt) / 1000) * DRAW_RATE);
+    this.drawRefillAt = now;
+    if (this.drawTokens < 1) return false;
+    this.drawTokens -= 1;
+    return true;
   }
 }
 
@@ -164,7 +185,7 @@ class Room {
     this.wordChoices = [];
     this.revealed = new Set();
     this.hintTimes = [];
-    this.history = [];
+    this._clearHistory();
     this.usedWords = new Set();
     this.phaseEndsAt = 0;
     this.turnStartedAt = 0;
@@ -175,6 +196,15 @@ class Room {
       p.guessed = false;
       p.lastGain = 0;
     }
+  }
+
+  _clearHistory() {
+    this.history = [];
+    this.historyPoints = 0;
+  }
+
+  get connectedPlayers() {
+    return [...this.players.values()].filter((p) => p.connected);
   }
 
   get isFull() {
@@ -204,6 +234,20 @@ class Room {
     return [...this.word].map((ch, i) => (ch === ' ' || ch === '-' ? ch : this.revealed.has(i) ? ch : '_'));
   }
 
+  /** Only the host sees the custom words, and only in the lobby. Everyone else just gets the count. */
+  settingsFor(player) {
+    const visible = player.id === this.hostId && this.state === 'lobby';
+    return {
+      ...this.settings,
+      customWords: visible ? this.settings.customWords : [],
+      customWordCount: this.settings.customWords.length,
+    };
+  }
+
+  sendSettings(player) {
+    player.send('settings', { settings: this.settingsFor(player), name: this.name, isPrivate: this.isPrivate });
+  }
+
   snapshotFor(player) {
     const isDrawer = player.id === this.drawerId;
     const showWord = isDrawer || this.state === 'turnEnd' || player.guessed;
@@ -213,7 +257,7 @@ class Room {
         name: this.name,
         isPrivate: this.isPrivate,
         hostId: this.hostId,
-        settings: this.settings,
+        settings: this.settingsFor(player),
         state: this.state,
         round: this.round,
         drawerId: this.drawerId,
@@ -258,12 +302,30 @@ class Room {
     this.manager.roomsChanged();
   }
 
+  /** Connection dropped: hold the seat, score and turn until the grace period ends. */
+  playerDisconnected(player) {
+    this.system(`${player.name} lost connection`, 'leave');
+    this.sendPlayers();
+    this.checkAllGuessed();
+    this.manager.roomsChanged();
+  }
+
+  playerResumed(player) {
+    player.send('roomJoined', { ...this.snapshotFor(player), resumed: true });
+    if (this.state === 'choosing' && player.id === this.drawerId) this.sendWordChoices(player);
+    if (this.state === 'gameOver') player.send('gameOver', { ranking: this.ranking() });
+    this.broadcast('chat', { kind: 'join', text: `${player.name} is back` }, player.id);
+    this.sendPlayers();
+    this.manager.roomsChanged();
+  }
+
   removePlayer(player, reason = 'left') {
     if (!this.players.has(player.id)) return;
     this.players.delete(player.id);
     player.room = null;
     this.queue = this.queue.filter((id) => id !== player.id);
     this.ratings.delete(player.id);
+    if (!player.connected) this.manager.forget(player);
 
     if (this.players.size === 0) {
       this.manager.deleteRoom(this);
@@ -271,9 +333,10 @@ class Room {
     }
     this.system(`${player.name} ${reason === 'kicked' ? 'was kicked' : 'left the room'}`, 'leave');
     if (this.hostId === player.id) {
-      this.hostId = this.players.keys().next().value;
+      this.hostId = (this.connectedPlayers[0] || this.players.values().next().value).id;
       const host = this.players.get(this.hostId);
       this.system(`${host.name} is now the host 👑`);
+      if (this.state === 'lobby') this.sendSettings(host); // now allowed to see the custom words
     }
 
     if (this.state !== 'lobby' && this.state !== 'gameOver') {
@@ -302,7 +365,7 @@ class Room {
     this.settings = sanitizeSettings(settings, this.settings);
     if (typeof settings.name === 'string') this.name = cleanText(settings.name, 32) || this.name;
     if ('isPrivate' in settings) this.isPrivate = !!settings.isPrivate;
-    this.broadcast('settings', { settings: this.settings, name: this.name, isPrivate: this.isPrivate });
+    for (const p of this.players.values()) this.sendSettings(p);
     this.manager.roomsChanged();
   }
 
@@ -310,7 +373,7 @@ class Room {
     if (player.id !== this.hostId) return player.send('error', { message: 'Only the host can start the game.' });
     if (this.state !== 'lobby' && this.state !== 'gameOver')
       return player.send('error', { message: 'Game already running.' });
-    if (this.players.size < 2) return player.send('error', { message: 'You need at least 2 players to start.' });
+    if (this.connectedPlayers.length < 2) return player.send('error', { message: 'You need at least 2 players to start.' });
     this._resetGame();
     this.broadcast('gameStarted', {});
     this.sendPlayers();
@@ -325,10 +388,12 @@ class Room {
       this.queue = [...this.players.keys()];
       this.broadcast('round', { round: this.round, rounds: this.settings.rounds });
     }
-    this.drawerId = this.queue.shift();
+    // Players who are reconnecting keep their place and draw later in the round if they can
+    const next = this.queue.findIndex((id) => this.players.get(id).connected);
+    this.drawerId = this.queue.splice(Math.max(0, next), 1)[0];
     this.word = null;
     this.revealed = new Set();
-    this.history = [];
+    this._clearHistory();
     this.ratings = new Map();
     this.guessOrder = 0;
     for (const p of this.players.values()) {
@@ -350,9 +415,13 @@ class Room {
       { drawerId: this.drawerId, name: drawer.name, round: this.round, phaseEndsAt: this.phaseEndsAt, serverNow: Date.now() },
       this.drawerId
     );
-    drawer.send('chooseWord', { choices: this.wordChoices, phaseEndsAt: this.phaseEndsAt, serverNow: Date.now(), round: this.round });
+    this.sendWordChoices(drawer);
     this.sendPlayers();
     this.manager.roomsChanged();
+  }
+
+  sendWordChoices(drawer) {
+    drawer.send('chooseWord', { choices: this.wordChoices, phaseEndsAt: this.phaseEndsAt, serverNow: Date.now(), round: this.round });
   }
 
   chooseWord(player, index) {
@@ -401,6 +470,7 @@ class Room {
 
   handleDraw(player, rawOp) {
     if (this.state !== 'drawing' || player.id !== this.drawerId) return;
+    if (!player.takeDrawToken()) return;
     const op = sanitizeDrawOp(rawOp);
     if (!op) return;
     if (op.t === 'undo') {
@@ -408,12 +478,15 @@ class Room {
       if (!last) return;
       const id = last.id;
       this.history = this.history.filter((o) => o.id !== id);
+      this.historyPoints = this.history.reduce((n, o) => n + (o.pts ? o.pts.length : 0), 0);
       this.broadcast('draw', { op: { t: 'undo', id } }, player.id);
       return;
     }
-    if (this.history.length >= MAX_HISTORY) return;
+    const points = op.pts ? op.pts.length : 0;
+    if (this.history.length >= MAX_HISTORY || this.historyPoints + points > MAX_HISTORY_POINTS) return;
     // 'clear' is kept as an op (not a reset) so it can be undone by replaying history
     this.history.push(op);
+    this.historyPoints += points;
     this.broadcast('draw', { op }, player.id);
   }
 
@@ -441,7 +514,7 @@ class Room {
 
     const guess = normalizeGuess(text);
     const answer = normalizeGuess(this.word);
-    if (guess === answer) return this.correctGuess(player);
+    if (answer && guess === answer) return this.correctGuess(player);
     if (answer.length > 3 && levenshtein(guess, answer) === 1) {
       player.send('chat', { kind: 'close', text: `'${text}' is close!` });
     }
@@ -474,7 +547,7 @@ class Room {
 
   checkAllGuessed() {
     if (this.state !== 'drawing') return;
-    const guessers = [...this.players.values()].filter((p) => p.id !== this.drawerId);
+    const guessers = this.connectedPlayers.filter((p) => p.id !== this.drawerId);
     if (guessers.length > 0 && guessers.every((p) => p.guessed)) this.endTurn('allGuessed');
   }
 
@@ -501,14 +574,17 @@ class Room {
     this.sendPlayers();
   }
 
+  ranking() {
+    return [...this.players.values()]
+      .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score }))
+      .sort((a, b) => b.score - a.score);
+  }
+
   gameOver() {
     this.state = 'gameOver';
     this.drawerId = null;
     this.word = null;
-    const ranking = [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, score: p.score }))
-      .sort((a, b) => b.score - a.score);
-    this.broadcast('gameOver', { ranking });
+    this.broadcast('gameOver', { ranking: this.ranking() });
     this.sendPlayers();
     this.manager.roomsChanged();
   }
@@ -547,9 +623,11 @@ class Room {
 }
 
 class GameManager {
-  constructor() {
+  constructor({ reconnectGraceMs = RECONNECT_GRACE_MS } = {}) {
+    this.reconnectGraceMs = reconnectGraceMs;
     this.rooms = new Map();
     this.players = new Map();
+    this.sessions = new Map(); // resume token -> player
     this.browsers = new Set(); // players watching the room list
     this._roomsDirty = false;
     this.loop = setInterval(() => this._tick(), 250);
@@ -570,6 +648,9 @@ class GameManager {
 
   _tick() {
     const now = Date.now();
+    for (const p of this.players.values()) {
+      if (!p.connected && now - p.disconnectedAt >= this.reconnectGraceMs) p.room.removePlayer(p);
+    }
     for (const room of this.rooms.values()) room.tick(now);
     if (this._roomsDirty) {
       this._roomsDirty = false;
@@ -584,7 +665,7 @@ class GameManager {
 
   publicRooms() {
     return [...this.rooms.values()]
-      .filter((r) => !r.isPrivate)
+      .filter((r) => !r.isPrivate && r.connectedPlayers.length)
       .map((r) => r.summary())
       .sort((a, b) => b.players - a.players);
   }
@@ -598,6 +679,8 @@ class GameManager {
     const id = crypto.randomBytes(6).toString('hex');
     const player = new Player(id, ws);
     this.players.set(id, player);
+    this.sessions.set(player.token, player);
+    ws.player = player; // a resume can point this socket at an earlier player
     ws.on('message', (raw) => {
       let msg;
       try {
@@ -605,20 +688,52 @@ class GameManager {
       } catch {
         return;
       }
-      if (!msg || typeof msg.type !== 'string') return;
+      if (!msg || typeof msg.type !== 'string' || !ws.player) return;
       try {
-        this.handle(player, msg);
+        this.handle(ws.player, msg);
       } catch (err) {
         console.error('Error handling message', msg.type, err);
       }
     });
     ws.on('close', () => {
-      this.browsers.delete(player);
-      if (player.room) player.room.removePlayer(player);
-      this.players.delete(id);
+      const p = ws.player;
+      if (!p) return; // this socket was replaced by a newer one
+      this.browsers.delete(p);
+      if (!p.room) return this.forget(p);
+      p.connected = false;
+      p.disconnectedAt = Date.now();
+      p.room.playerDisconnected(p);
     });
-    player.send('welcome', { id });
+    player.send('welcome', { id, token: player.token });
     return player;
+  }
+
+  forget(player) {
+    this.players.delete(player.id);
+    this.sessions.delete(player.token);
+  }
+
+  /**
+   * Hand a held seat back to a returning player. `takeover` replaces a socket the server still
+   * thinks is alive; without it a duplicated browser tab can't steal the original tab's seat.
+   */
+  resume(player, { token, takeover } = {}) {
+    const held = this.sessions.get(String(token || ''));
+    if (player.room || !held || held === player || !held.room || (held.connected && !takeover)) {
+      return player.send('resumeFailed', {});
+    }
+    const { ws } = player;
+    const oldWs = held.ws;
+    this.browsers.delete(player);
+    this.forget(player);
+    oldWs.player = null;
+    if (oldWs.isOpen) oldWs.terminate();
+    held.ws = ws;
+    ws.player = held;
+    held.connected = true;
+    held.disconnectedAt = 0;
+    held.send('resumed', { id: held.id });
+    held.room.playerResumed(held);
   }
 
   createRoom(player, { name, isPrivate, settings } = {}) {
@@ -647,7 +762,7 @@ class GameManager {
 
   quickPlay(player) {
     const candidates = [...this.rooms.values()]
-      .filter((r) => !r.isPrivate && !r.isFull && r.state !== 'gameOver')
+      .filter((r) => !r.isPrivate && !r.isFull && r.state !== 'gameOver' && r.connectedPlayers.length)
       .sort((a, b) => b.players.size - a.players.size);
     if (candidates.length) return this.joinRoom(player, candidates[0].id);
     this.createRoom(player, { name: 'Quick Play', isPrivate: false });
@@ -660,6 +775,9 @@ class GameManager {
         player.name = cleanText(msg.name, 16) || `Player${Math.floor(Math.random() * 900 + 100)}`;
         player.avatar = sanitizeAvatar(msg.avatar);
         player.send('categories', { categories: Object.entries(CATEGORIES).map(([id, c]) => ({ id, label: c.label })) });
+        break;
+      case 'resume':
+        this.resume(player, msg);
         break;
       case 'listRooms':
         this.browsers.add(player);

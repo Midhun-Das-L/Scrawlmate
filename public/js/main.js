@@ -14,6 +14,13 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
 
+// Lets this tab reclaim its seat after a dropped connection or a page refresh
+const session = {
+  get() { try { return JSON.parse(sessionStorage.getItem('scribble.session')); } catch { return null; } },
+  set(v) { try { sessionStorage.setItem('scribble.session', JSON.stringify(v)); } catch { /* ignore */ } },
+  clear() { try { sessionStorage.removeItem('scribble.session'); } catch { /* ignore */ } },
+};
+
 const PALETTE = [
   '#1b1b2f', '#ffffff', '#c1c1c1', '#6b6b7b', '#ef130b', '#ff7100', '#ffe400', '#00cc00', '#00b2ff', '#231fd3', '#a300ba',
   '#d37caa', '#a0522d', '#592f2a', '#ff9e9e', '#ffc58a', '#fff59e', '#9ef09e', '#9ee0ff', '#9e9eff', '#e19eff', '#00706e',
@@ -28,6 +35,7 @@ const TURN_END_TIME = 6;
 /* ------------------------------------------------------------------ */
 const state = {
   myId: null,
+  token: null, // secret for resuming this player
   name: store.get('scribble.name', ''),
   avatar: store.get('scribble.avatar', null) || randomAvatar(),
   categories: [],
@@ -257,7 +265,10 @@ function renderSettings() {
   }
   f.isPrivate.checked = r.isPrivate;
   f.customOnly.checked = r.settings.customOnly;
-  if (f.customWords !== focused) f.customWords.value = r.settings.customWords.join(', ');
+  if (f.customWords !== focused) {
+    const n = r.settings.customWordCount || 0;
+    f.customWords.value = host ? r.settings.customWords.join(', ') : n ? `🤫 ${n} secret word${n === 1 ? '' : 's'}` : '';
+  }
   $$('input, select, textarea', f).forEach((el) => (el.disabled = !host));
   const hostName = r.players.find((p) => p.id === r.hostId)?.name || '';
   $('#host-note').textContent = host ? 'You are the host 👑' : `Only ${hostName} can change settings`;
@@ -304,8 +315,10 @@ function enterRoom(snapshot) {
   state.myRating = 0;
   history.replaceState(null, '', `/?room=${state.room.id}`);
   showScreen('room');
-  $('#chat-log').innerHTML = '';
-  addMsg({ kind: 'turn', text: `Welcome to ${state.room.name}! Room code: ${state.room.id}` });
+  if (!snapshot.resumed || !$('#chat-log').children.length) {
+    $('#chat-log').innerHTML = '';
+    addMsg({ kind: 'turn', text: `Welcome to ${state.room.name}! Room code: ${state.room.id}` });
+  }
   board.replay(snapshot.history || []);
   state.phaseTotal = phaseTotalFor(state.phase);
   renderRoom();
@@ -350,12 +363,12 @@ function renderPlayers() {
   sorted.forEach((p, i) => {
     const li = existing.get(p.id) || document.createElement('li');
     li.dataset.id = p.id;
-    li.className = `player${p.id === state.myId ? ' me' : ''}${p.guessed ? ' guessed' : ''}${p.id === r.drawerId && r.state !== 'lobby' ? ' drawing' : ''}`;
+    li.className = `player${p.id === state.myId ? ' me' : ''}${p.guessed ? ' guessed' : ''}${p.connected === false ? ' offline' : ''}${p.id === r.drawerId && r.state !== 'lobby' ? ' drawing' : ''}`;
     const transient = $$('.bubble, .gain', li);
     li.innerHTML = `
       <span class="rank">${r.state === 'lobby' ? '' : `#${i + 1}`}</span>
       <span class="pav">${avatarSVG(p.avatar, 44)}</span>
-      <div style="min-width:0"><div class="pname">${esc(p.name)}${p.id === state.myId ? '<span class="you-tag">YOU</span>' : ''}</div><div class="pscore">${p.score} pts</div></div>
+      <div style="min-width:0"><div class="pname">${esc(p.name)}${p.id === state.myId ? '<span class="you-tag">YOU</span>' : ''}</div><div class="pscore">${p.connected === false ? 'reconnecting…' : `${p.score} pts`}</div></div>
       <span class="badges">${p.id === r.hostId ? '<span title="Host">👑</span>' : ''}${p.id === r.drawerId && r.state !== 'lobby' && r.state !== 'gameOver' ? '<span title="Drawing">✏️</span>' : ''}${p.guessed ? '<span title="Guessed">✅</span>' : ''}${isHost() && p.id !== state.myId ? `<button class="kick" data-kick="${p.id}" title="Kick ${esc(p.name)}">✖</button>` : ''}</span>`;
     transient.forEach((t) => li.appendChild(t));
     list.appendChild(li);
@@ -588,7 +601,7 @@ function confetti(duration = 3500) {
 net.on('_open', () => {
   $('#conn-banner').hidden = true;
   if (state.wasConnected && state.room) {
-    // reconnect: rejoin the same room as a fresh player
+    // reconnect: go back to the same room
     state.pendingJoin = state.room.id;
     toast('Reconnected — rejoining room…');
   }
@@ -598,29 +611,53 @@ net.on('_close', () => { $('#conn-banner').hidden = false; });
 
 net.on('welcome', (m) => {
   state.myId = m.id;
-  net.send('hello', { name: state.name || 'Doodler', avatar: state.avatar });
-  const params = new URLSearchParams(location.search);
-  const code = state.pendingJoin || params.get('room');
+  state.token = m.token;
+  const takeover = !!state.pendingJoin; // same page reconnecting, so its old socket is dead
+  const code = state.pendingJoin || new URLSearchParams(location.search).get('room');
   state.pendingJoin = null;
+  const saved = session.get();
+  if (code && saved && saved.room === code.toUpperCase()) {
+    state.resume = { code, token: saved.token };
+    net.sendNow('resume', { token: saved.token, takeover });
+  } else {
+    startFresh(code);
+  }
+});
+net.on('resumed', (m) => {
+  state.myId = m.id;
+  state.token = state.resume.token;
+  net.markReady();
+});
+net.on('resumeFailed', () => { session.clear(); startFresh(state.resume.code); });
+
+function startFresh(code) {
+  net.sendNow('hello', { name: state.name || 'Doodler', avatar: state.avatar });
   if (code) {
     if (!state.name) {
       $('#code-input').value = code.toUpperCase();
       toast('Pick a nickname, then hit Join!');
       nameInput.focus();
     } else {
-      net.send('joinRoom', { code });
+      net.sendNow('joinRoom', { code });
     }
   }
-});
+  net.markReady();
+}
 net.on('categories', (m) => { state.categories = m.categories; fillCategorySelects(); });
 net.on('rooms', (m) => { state.rooms = m.rooms; renderRooms(); });
 net.on('error', (m) => { toast(m.message, 'error'); if (m.code === 'NOT_FOUND') history.replaceState(null, '', '/'); });
 
-net.on('roomJoined', (m) => { hideOverlay(); enterRoom(m); play('join'); });
+net.on('roomJoined', (m) => {
+  session.set({ room: m.room.id, token: state.token });
+  hideOverlay();
+  enterRoom(m);
+  play('join');
+});
 net.on('leftRoom', () => leaveToHome());
 net.on('kicked', (m) => { toast(m.message, 'error'); leaveToHome(); });
 
 function leaveToHome() {
+  session.clear();
   state.room = null;
   hideOverlay();
   board.clear();
