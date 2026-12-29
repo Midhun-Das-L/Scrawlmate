@@ -74,7 +74,7 @@ if (require.main === module) {
   const PORT = Number(process.env.PORT) || 3000;
   const { server } = createServer();
   server.listen(PORT, () => {
-    console.log(`\n  🎨 Scribble is running at http://localhost:${PORT}\n`);
+    console.log(`\n  🎨 Scrawlmate is running at http://localhost:${PORT}\n`);
   });
 }
 

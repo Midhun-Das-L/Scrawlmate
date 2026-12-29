@@ -1,6 +1,6 @@
 <div align="center">
 
-# ✏️ Scribble
+# ✏️ Scrawlmate
 
 **A real-time multiplayer draw-and-guess game with a live room lobby, synced canvas, hints, scoring and a polished, responsive UI.**
 
@@ -9,11 +9,11 @@ Built with **Node.js** and a **from-scratch WebSocket (RFC 6455) server**. Zero 
 ![Node](https://img.shields.io/badge/node-%3E%3D20-339933?logo=node.js&logoColor=white)
 ![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
 ![License](https://img.shields.io/badge/license-MIT-blue)
-[![CI](https://github.com/Midhun-Das-L/scribble/actions/workflows/ci.yml/badge.svg)](https://github.com/Midhun-Das-L/scribble/actions/workflows/ci.yml)
+[![CI](https://github.com/Midhun-Das-L/Scrawlmate/actions/workflows/ci.yml/badge.svg)](https://github.com/Midhun-Das-L/Scrawlmate/actions/workflows/ci.yml)
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Midhun-Das-L/scribble)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Midhun-Das-L/Scrawlmate)
 
-<img src="docs/screenshots/drawing.png" alt="Drawing in a Scribble room" width="820" />
+<img src="docs/screenshots/drawing.png" alt="Drawing in a Scrawlmate room" width="820" />
 
 </div>
 
@@ -61,8 +61,8 @@ Built with **Node.js** and a **from-scratch WebSocket (RFC 6455) server**. Zero 
 ## 🚀 Getting started
 
 ```bash
-git clone https://github.com/Midhun-Das-L/scribble.git
-cd scribble
+git clone https://github.com/Midhun-Das-L/Scrawlmate.git
+cd Scrawlmate
 npm start            # → http://localhost:3000
 ```
 
@@ -81,8 +81,8 @@ Click **Deploy to Render** at the top of this page. `render.yaml` sets up a free
 ### Docker
 
 ```bash
-docker build -t scribble .
-docker run -p 3000:3000 scribble
+docker build -t scrawlmate .
+docker run -p 3000:3000 scrawlmate
 ```
 
 ## ⌨️ Shortcuts (while drawing)
@@ -96,7 +96,7 @@ docker run -p 3000:3000 scribble
 ## 🏗️ Architecture
 
 ```
-scribble/
+Scrawlmate/
 ├── server/
 │   ├── index.js     # HTTP static server, /healthz, /api/rooms, WebSocket upgrade
 │   ├── ws.js        # Dependency-free RFC 6455 WebSocket implementation (framing, masking, ping/pong)

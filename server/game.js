@@ -167,7 +167,7 @@ class Room {
   constructor(manager, { name, isPrivate, settings, hostId }) {
     this.manager = manager;
     this.id = manager.generateCode();
-    this.name = cleanText(name, 32) || 'Scribble Room';
+    this.name = cleanText(name, 32) || 'Scrawlmate Room';
     this.isPrivate = !!isPrivate;
     this.settings = sanitizeSettings(settings);
     this.hostId = hostId;

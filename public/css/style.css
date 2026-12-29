@@ -1,5 +1,5 @@
 /* =========================================================
-   Scribble — UI styles
+   Scrawlmate — UI styles
    ========================================================= */
 :root {
   --yellow: #ffd23f;
@@ -145,7 +145,7 @@ input[type='range']:disabled { opacity: 0.6; }
 
 /* ---------- Home ---------- */
 .home-wrap { max-width: 520px; margin: 0 auto; padding: 36px 18px 48px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
-.logo { font-family: var(--font-display); font-size: clamp(3rem, 12vw, 5rem); margin: 0; letter-spacing: -1px; line-height: 1; user-select: none; }
+.logo { font-family: var(--font-display); font-size: clamp(2.4rem, 11.5vw, 4.6rem); margin: 0; white-space: nowrap; letter-spacing: -1px; line-height: 1; user-select: none; }
 .logo span { display: inline-block; animation: wobble 2.6s ease-in-out infinite; text-shadow: 0 5px 0 rgba(0, 0, 0, 0.35); }
 .logo span:nth-child(8n + 1) { color: var(--yellow); animation-delay: 0s; }
 .logo span:nth-child(8n + 2) { color: var(--pink); animation-delay: 0.1s; }
@@ -155,9 +155,9 @@ input[type='range']:disabled { opacity: 0.6; }
 .logo span:nth-child(8n + 6) { color: var(--violet); animation-delay: 0.5s; }
 .logo span:nth-child(8n + 7) { color: var(--yellow); animation-delay: 0.6s; }
 .logo span:nth-child(8n + 8) { color: var(--pink); animation-delay: 0.7s; }
-.logo .logo-pencil { font-size: 0.6em; vertical-align: top; animation: scribblePencil 1.8s ease-in-out infinite; text-shadow: none; }
+.logo .logo-pencil { font-size: 0.6em; vertical-align: top; animation: logoPencil 1.8s ease-in-out infinite; text-shadow: none; }
 @keyframes wobble { 0%, 100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-6px) rotate(-3deg); } }
-@keyframes scribblePencil { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(4px, 4px) rotate(10deg); } 75% { transform: translate(-3px, 2px) rotate(-8deg); } }
+@keyframes logoPencil { 0%, 100% { transform: translate(0, 0) rotate(0); } 25% { transform: translate(4px, 4px) rotate(10deg); } 75% { transform: translate(-3px, 2px) rotate(-8deg); } }
 .tagline { margin: 0; color: var(--muted); text-align: center; font-weight: 700; }
 
 .home-card { width: 100%; padding: 22px; display: flex; flex-direction: column; gap: 14px; }
