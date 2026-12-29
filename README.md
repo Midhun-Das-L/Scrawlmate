@@ -85,6 +85,14 @@ docker build -t scrawlmate .
 docker run -p 3000:3000 scrawlmate
 ```
 
+### Behind a reverse proxy
+
+WebSocket connections are only accepted from the site's own origin. If your proxy changes the `Host` header, or the page is served from another domain, list the allowed origins:
+
+```bash
+ALLOWED_ORIGINS=https://play.example.com npm start
+```
+
 ## ⌨️ Shortcuts (while drawing)
 
 | Key | Action |
@@ -113,6 +121,7 @@ Scrawlmate/
 │       └── sound.js    # WebAudio synth effects
 └── test/
     ├── game.test.js       # End-to-end protocol tests
+    ├── ws.test.js         # Raw-frame tests of the WebSocket server
     └── stability.test.js  # Reconnects, bad input, secrecy and rate limits
 ```
 
@@ -132,6 +141,17 @@ lobby ──start──▶ choosing ──word picked / 15s──▶ drawing ─
 - A dropped player's **seat, score and turn are held for 30 s**. Each player gets a secret token; the client sends it back after a reconnect or refresh to resume.
 - **Custom words stay secret**: only the host receives them, and only in the lobby.
 - One 250 ms game loop drives all rooms; room list updates are batched and pushed only to players viewing the browser.
+
+**WebSocket hardening** (`server/ws.js`)
+
+| Check | Result |
+|---|---|
+| Reserved bits, unknown opcodes, unmasked frames, bad fragment order, fragmented or oversized control frames, bad close codes | closed with `1002` |
+| Binary messages | closed with `1003` |
+| Text or close reasons that aren't valid UTF-8 | closed with `1007` |
+| Messages over 256 KB, including across fragments | closed with `1009` |
+| Clients that stop reading (over 8 MB unsent) or stop answering pings | dropped |
+| Bad handshake / wrong protocol version / another website's origin | HTTP `400` / `426` / `403` |
 
 ### WebSocket protocol (excerpt)
 
