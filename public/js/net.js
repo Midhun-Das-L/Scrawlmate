@@ -4,6 +4,7 @@ export class Net {
     this.handlers = new Map();
     this.queue = [];
     this.retry = 0;
+    this.ready = false; // true once this connection has an identity (new or resumed)
     this.connect();
   }
 
@@ -13,7 +14,6 @@ export class Net {
     this.ws.onopen = () => {
       this.retry = 0;
       this.emit('_open');
-      for (const m of this.queue.splice(0)) this.ws.send(m);
     };
     this.ws.onmessage = (e) => {
       let msg;
@@ -21,6 +21,7 @@ export class Net {
       this.emit(msg.type, msg);
     };
     this.ws.onclose = () => {
+      this.ready = false;
       this.emit('_close');
       const delay = Math.min(8000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);
@@ -29,8 +30,18 @@ export class Net {
 
   send(type, data = {}) {
     const m = JSON.stringify({ type, ...data });
-    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(m);
+    if (this.ready && this.ws.readyState === WebSocket.OPEN) this.ws.send(m);
     else if (type !== 'draw') this.queue.push(m);
+  }
+
+  /** Send during the handshake, before queued messages are released. */
+  sendNow(type, data = {}) {
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type, ...data }));
+  }
+
+  markReady() {
+    this.ready = true;
+    for (const m of this.queue.splice(0)) this.ws.send(m);
   }
 
   on(type, fn) {

@@ -34,7 +34,7 @@ Built with **Node.js** and a **from-scratch WebSocket (RFC 6455) server**. Zero 
 - **Brush, eraser, flood fill, undo, clear**, 22-colour palette + custom colour picker, 5 brush sizes
 - Strokes stream in ~40 ms chunks using **normalised coordinates**, so every screen size renders identically
 - Late joiners get the **full drawing history replayed**
-- **Progressive letter hints**, "**is close!**" detection (Levenshtein distance 1), accent/punctuation-insensitive matching
+- **Progressive letter hints**, "**is close!**" detection (Levenshtein distance 1), accent/punctuation-insensitive matching in any script
 - **Time-based scoring** for guessers + a share for the drawer; turn ends early when everyone guesses
 - **Secret chat** between the drawer and players who already guessed (with anti-spoiler filter)
 - **7 word categories** (~230 words) plus **custom word lists** ("custom words only" mode)
@@ -111,7 +111,9 @@ scribble/
 │       ├── net.js      # WebSocket client with exponential-backoff reconnect
 │       ├── avatar.js   # Procedural SVG avatars
 │       └── sound.js    # WebAudio synth effects
-└── test/game.test.js   # End-to-end protocol tests
+└── test/
+    ├── game.test.js       # End-to-end protocol tests
+    └── stability.test.js  # Reconnects, bad input, secrecy and rate limits
 ```
 
 **Room state machine**
@@ -125,15 +127,18 @@ lobby ──start──▶ choosing ──word picked / 15s──▶ drawing ─
 
 **Design notes**
 - The server is **authoritative**: it owns timers, word selection, guess checking and scoring; the word is only ever sent to the drawer and to players who guessed it.
-- All client input is **validated and clamped** (settings ranges, colours, stroke sizes, point counts, chat length) and chat is **rate-limited**.
+- All client input is **validated and clamped** (settings ranges, colours, stroke sizes, point counts, chat length) and chat and drawing are **rate-limited**.
 - Drawing ops are stored per turn so `undo` is a server-side history edit broadcast as an op — every client stays in sync by replaying.
+- A dropped player's **seat, score and turn are held for 30 s**. Each player gets a secret token; the client sends it back after a reconnect or refresh to resume.
+- **Custom words stay secret**: only the host receives them, and only in the lobby.
 - One 250 ms game loop drives all rooms; room list updates are batched and pushed only to players viewing the browser.
 
 ### WebSocket protocol (excerpt)
 
 | Client → Server | Server → Client |
 |---|---|
-| `hello {name, avatar}` | `welcome {id}` · `categories` |
+| `hello {name, avatar}` | `welcome {id, token}` · `categories` |
+| `resume {token, takeover}` | `resumed {id}` · `resumeFailed` |
 | `listRooms` · `createRoom` · `joinRoom {code}` · `quickPlay` | `rooms {rooms}` · `roomJoined {room, history}` |
 | `updateSettings` · `startGame` · `kick` | `players` · `settings` · `gameStarted` · `round` |
 | `chooseWord {index}` · `draw {op}` | `chooseWord` · `choosing` · `turnStart` · `yourWord` · `hint` · `draw` |

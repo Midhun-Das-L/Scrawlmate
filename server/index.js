@@ -17,11 +17,21 @@ const MIME = {
   '.webmanifest': 'application/manifest+json',
 };
 
-function createServer() {
-  const manager = new GameManager();
+function createServer(options = {}) {
+  const manager = new GameManager(options);
 
   const server = http.createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    let urlPath;
+    try {
+      urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+    } catch {
+      urlPath = null; // malformed escape such as "/%"
+    }
+    // fs throws synchronously on NUL bytes, so reject them here too
+    if (urlPath === null || urlPath.includes('\0')) {
+      res.writeHead(400);
+      return res.end('Bad request');
+    }
 
     if (urlPath === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json' });

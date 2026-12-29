@@ -264,6 +264,7 @@ input[type='range']:disabled { opacity: 0.6; }
 }
 .player.me { outline: 2px solid var(--cyan); }
 .player.guessed { background: #7cf05a2e; }
+.player.offline { opacity: 0.55; }
 .player.drawing { background: #ffd23f2e; }
 .player .rank { font-family: var(--font-display); font-weight: 700; color: var(--muted); text-align: center; }
 .player .pname { font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.95rem; }
